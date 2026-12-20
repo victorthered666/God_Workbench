@@ -208,7 +208,27 @@ async function loadPreview() { if (!state.project) return; try { const data = aw
 async function action(path, message, body = null, close = false) {
   try { await api(path, { method: body ? 'POST' : 'POST', body: body ? JSON.stringify(body) : undefined }); if (close) closeModal(); toast(message); await refreshProjects(); if (state.project) await loadProject(state.project.id); } catch (error) { toast(error.message); if (state.project) await loadProject(state.project.id); }
 }
-async function refreshProjects() { const data = await api('/api/bootstrap'); state.csrf = data.csrf_token; state.projects = data.projects; state.settings = data.roles; renderLanUrls(data.lan_urls || []); renderProjects(); }
+async function refreshProjects() { const data = await api('/api/bootstrap'); state.csrf = data.csrf_token; state.projects = data.projects; state.settings = data.roles; state.lan = !!data.deployment_lan; renderLanUrls(data.lan_urls || []); renderLanToggle(); renderProjects(); }
+function renderLanToggle() {
+  const stateEl = $('#lan-toggle-state'); if (!stateEl) return;
+  stateEl.textContent = state.lan ? '：开' : '：关';
+  $('#lan-toggle').title = state.lan ? '当前局域网部署：同网段机器可访问。点击切回仅本机。' : '当前仅本机部署。点击切换为局域网部署。';
+}
+function lanToggleModal() {
+  const enabling = !state.lan;
+  const body = enabling
+    ? '切换为<b>局域网部署</b>后，同一局域网内的其他机器都能访问本工作台并使用全部功能（暂不区分用户）：包括创建/删除项目、修改与导出文档、消耗已配置的 API 额度。请确认这是可信网络。'
+    : '切换为<b>仅本机部署</b>后，其他机器将无法访问（已打开的页面在刷新后会失败）。进行中的任务不受影响。';
+  openModal(`<h2 id="modal-title">切换部署模式</h2><div class="notice">${body}</div><div class="form-actions"><button class="secondary" data-close>取消</button><button class="primary" id="confirm-lan-toggle">${enabling ? '切换为局域网部署' : '切换为仅本机部署'}</button></div>`);
+  $('#confirm-lan-toggle').onclick = async () => {
+    try {
+      const data = await api('/api/deployment', { method: 'PUT', body: JSON.stringify({ lan: enabling }) });
+      closeModal();
+      toast(data.note ? `已切换；${data.note}` : (enabling ? `已切换为局域网部署：${(data.lan_urls || [])[0] || ''}` : '已切换为仅本机部署'));
+      await refreshProjects();
+    } catch (error) { toast(error.message); }
+  };
+}
 function renderLanUrls(urls) {
   const box = $('#lan-urls'); if (!box) return;
   if (!urls.length) { box.hidden = true; return; }
@@ -266,6 +286,7 @@ function exportModal() {
   openModal(`<h2 id="modal-title">${state.project?.artifacts?.project_type === 'document_review' ? '导出审核报告' : '交付文档与资料'}</h2><p class="modal-intro">${state.project?.artifacts?.project_type === 'document_review' ? '导出结构审核报告（Markdown/HTML/DOCX）与完整资料包。' : '将定稿 Markdown、HTML、DOCX、检索证据、图片与图示、审核历史和来源清单一并整理。审核通过才会生成定稿。'}</p><div class="notice">参考图片用于设计研究，可检索不代表获得再发布授权。交付前请核查来源与使用范围。</div><div class="form-actions"><button class="primary" id="generate-export">生成并整理交付包</button></div><div id="download-links"></div>`);
   $('#generate-export').onclick = async () => { const button = $('#generate-export'); button.disabled = true; button.textContent = '正在生成 DOCX 与归档…'; try { const data = await api(`/api/projects/${state.project.id}/export`); $('#download-links').innerHTML = `<p class="modal-intro">已保存至：${esc(data.directory)}</p><div class="form-actions"><a class="secondary" href="/api/projects/${state.project.id}/download/markdown">Markdown</a><a class="secondary" href="/api/projects/${state.project.id}/download/html">HTML</a><a class="secondary" href="/api/projects/${state.project.id}/download/docx">DOCX</a><a class="primary" href="/api/projects/${state.project.id}/download/zip">完整资料 ZIP</a></div>`; button.hidden = true; } catch (error) { toast(error.message); button.disabled = false; button.textContent = '生成并整理交付包'; } };
 }
+$('#lan-toggle').onclick = lanToggleModal;
 $('#new-project').onclick = newProject; $('#audit-project').onclick = auditProjectModal; $('.brand').onclick = (e) => { e.preventDefault(); showHome(); }; $('#back-home').onclick = showHome; $('#open-settings').onclick = () => settingsModal(); $('#revise-project').onclick = revisionModal; $('#export-project').onclick = exportModal; $('#delete-project').onclick = deleteProjectModal;
 function deleteProjectModal() {
   const p = state.project; if (!p) return;

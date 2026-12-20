@@ -12,13 +12,26 @@ pub struct AppState {
     pub runner: Runner,
     pub agents: Arc<AgentRuntime>,
     pub csrf_token: Arc<str>,
-    /// 局域网部署模式下对外可访问的地址；本机模式为空。
-    pub lan_urls: Vec<String>,
+    /// 部署模式（本机/局域网）与访问地址的运行时可变状态；rebind 通知主循环换绑监听地址。
+    pub deployment: Arc<DeploymentControl>,
 }
 
-pub fn app(repo: Repository, secrets: SecretStore, workflow: Workflow, runner: Runner, agents: Arc<AgentRuntime>, root: PathBuf, lan_urls: Vec<String>) -> Router {
+/// 运行时部署开关：读写在锁内，切换经 Notify 唤醒主监听循环重新绑定。
+pub struct DeploymentControl {
+    pub lan: std::sync::RwLock<bool>,
+    pub lan_urls: std::sync::RwLock<Vec<String>>,
+    pub rebind: tokio::sync::Notify,
+}
+
+impl DeploymentControl {
+    pub fn new(lan_urls: Vec<String>) -> Self {
+        Self { lan:std::sync::RwLock::new(!lan_urls.is_empty()), lan_urls:std::sync::RwLock::new(lan_urls), rebind:tokio::sync::Notify::new() }
+    }
+}
+
+pub fn app(repo: Repository, secrets: SecretStore, workflow: Workflow, runner: Runner, agents: Arc<AgentRuntime>, root: PathBuf, deployment: Arc<DeploymentControl>) -> Router {
     let csrf_token:Arc<str>=crate::domain::id().into();
-    let state=AppState { repo,secrets,workflow,runner,agents,csrf_token,lan_urls };
+    let state=AppState { repo,secrets,workflow,runner,agents,csrf_token,deployment };
     Router::new()
         .route("/",get(index))
         .route("/api/bootstrap",get(bootstrap))
@@ -26,6 +39,7 @@ pub fn app(repo: Repository, secrets: SecretStore, workflow: Workflow, runner: R
         .route("/api/projects",post(create))
         .route("/api/projects/audit",post(create_audit))
         .route("/api/projects/{id}",get(project).delete(delete_project))
+        .route("/api/deployment",get(deployment_state).put(set_deployment))
         .route("/api/projects/{id}/stages/{stage}/feedback",post(feedback))
         .route("/api/projects/{id}/stages/{stage}/approve",post(approve))
         .route("/api/projects/{id}/run/{stage}",post(run))
@@ -66,7 +80,40 @@ fn role_settings(state: &AppState) -> Result<Value> {
 }
 
 async fn bootstrap(State(state): State<AppState>) -> Result<Json<Value>> {
-    Ok(Json(json!({"csrf_token":state.csrf_token.as_ref(),"projects":state.repo.list_projects()?,"roles":role_settings(&state)?,"search_configured":state.secrets.configured("WEB_SEARCH_API_KEY"),"lan_urls":state.lan_urls})))
+    let lan=*state.deployment.lan.read().map_err(|_|AppError::Other("部署状态锁中毒".into()))?;
+    let lan_urls=state.deployment.lan_urls.read().map_err(|_|AppError::Other("部署状态锁中毒".into()))?.clone();
+    Ok(Json(json!({"csrf_token":state.csrf_token.as_ref(),"projects":state.repo.list_projects()?,"roles":role_settings(&state)?,"search_configured":state.secrets.configured("WEB_SEARCH_API_KEY"),"lan_urls":lan_urls,"deployment_lan":lan})))
+}
+
+/// 部署前后均可切换：GET 查询当前模式，PUT 在本机/局域网之间即时切换（重绑监听地址）。
+async fn deployment_state(State(state): State<AppState>) -> Result<Json<Value>> {
+    let lan=*state.deployment.lan.read().map_err(|_|AppError::Other("部署状态锁中毒".into()))?;
+    let lan_urls=state.deployment.lan_urls.read().map_err(|_|AppError::Other("部署状态锁中毒".into()))?.clone();
+    Ok(Json(json!({"lan":lan,"lan_urls":lan_urls})))
+}
+
+#[derive(serde::Deserialize)]
+struct DeploymentRequest { lan: bool }
+
+async fn set_deployment(State(state): State<AppState>, headers: axum::http::HeaderMap, Json(request): Json<DeploymentRequest>) -> Result<Json<Value>> {
+    let port:u16=headers.get(axum::http::header::HOST).and_then(|v|v.to_str().ok()).and_then(|h|h.rsplit(':').next()).and_then(|p|p.parse().ok()).unwrap_or(8765);
+    let mut note=String::new();
+    let mut lan_urls=Vec::new();
+    if request.lan {
+        // 切到局域网需要防火墙放行；服务进程通常无管理员权限，失败时给出手动命令。
+        let rule=format!("GDD Harness {port}");
+        let added=std::process::Command::new("netsh").args(["advfirewall","firewall","add","rule",&format!("name={rule}"),"dir=in","action=allow","protocol=TCP",&format!("localport={port}")]).output().map(|o|o.status.success()).unwrap_or(false);
+        if !added {
+            note=format!("防火墙规则未能自动添加（需要管理员权限），请手动执行：netsh advfirewall firewall add rule name=\"{rule}\" dir=in action=allow protocol=TCP localport={port}");
+        }
+        let ip=crate::config::lan_ip().unwrap_or_else(||"<本机局域网IP>".into());
+        lan_urls.push(format!("http://{ip}:{port}"));
+    }
+    *state.deployment.lan.write().map_err(|_|AppError::Other("部署状态锁中毒".into()))?=request.lan;
+    *state.deployment.lan_urls.write().map_err(|_|AppError::Other("部署状态锁中毒".into()))?=lan_urls.clone();
+    // 唤醒主监听循环：按新模式重新绑定（0.0.0.0 或 127.0.0.1）；进行中的连接不受影响。
+    state.deployment.rebind.notify_one();
+    Ok(Json(json!({"lan":request.lan,"lan_urls":lan_urls,"note":note})))
 }
 
 async fn project(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<BTreeMap<String,usize>>) -> Result<Json<Value>> {
