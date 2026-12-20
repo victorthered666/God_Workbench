@@ -19,3 +19,5 @@
 .gate-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
 
 .danger{background:transparent;color:#A34430;border:1px solid #C98A75;border-radius:5px;padding:10px 18px;font-weight:500}.danger:hover{background:#A34430;color:#fff;border-color:#A34430}.field input.confirm-input{border-color:#C98A75;font-weight:600}
+
+.lan-urls{margin-top:18px;font-size:11px;color:#7e8b85;background:#eef2ec;border:1px dashed #b9c6b8;border-radius:6px;padding:10px 14px;line-height:2}.lan-urls span{color:#5f7a64;margin-right:6px}.lan-urls a{color:var(--green);margin:0 4px}.lan-urls .copy-lan{border:0;background:none;color:var(--accent);padding:4px 6px;font-size:11px}

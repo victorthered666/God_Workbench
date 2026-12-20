@@ -24,7 +24,7 @@ async fn bootstrap_preview_and_export_gate_match_frontend_contract() {
     let project=workflow.create(&ProjectCreate{name:"测试".into(),purpose:"目的".into(),references:"参考".into(),platform:"".into(),audience:"".into()}).unwrap();
     repo.save_artifact(&project.id,"document",json!({"markdown":"# 测试\n\n| 操作 | 反馈 |\n| --- | --- |\n| 采集 | 入包 |"}),"").unwrap();
     let runner=Runner::new(workflow.clone());
-    let app=routes::app(repo.clone(),secrets,workflow,runner,agents,config.root.clone());
+    let app=routes::app(repo.clone(),secrets,workflow,runner,agents,config.root.clone(),vec![]);
     let response=app.clone().oneshot(Request::get("/api/bootstrap").body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(response.status(),StatusCode::OK);
     let bytes=axum::body::to_bytes(response.into_body(),1_000_000).await.unwrap();

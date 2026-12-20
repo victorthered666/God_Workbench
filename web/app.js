@@ -208,7 +208,15 @@ async function loadPreview() { if (!state.project) return; try { const data = aw
 async function action(path, message, body = null, close = false) {
   try { await api(path, { method: body ? 'POST' : 'POST', body: body ? JSON.stringify(body) : undefined }); if (close) closeModal(); toast(message); await refreshProjects(); if (state.project) await loadProject(state.project.id); } catch (error) { toast(error.message); if (state.project) await loadProject(state.project.id); }
 }
-async function refreshProjects() { const data = await api('/api/bootstrap'); state.csrf = data.csrf_token; state.projects = data.projects; state.settings = data.roles; renderProjects(); }
+async function refreshProjects() { const data = await api('/api/bootstrap'); state.csrf = data.csrf_token; state.projects = data.projects; state.settings = data.roles; renderLanUrls(data.lan_urls || []); renderProjects(); }
+function renderLanUrls(urls) {
+  const box = $('#lan-urls'); if (!box) return;
+  if (!urls.length) { box.hidden = true; return; }
+  box.hidden = false;
+  const links = urls.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>`).join('、');
+  box.innerHTML = `<span>⌂</span> 局域网部署模式，同网段其他机器可访问：${links} <button class="copy-lan" type="button">复制地址</button>`;
+  box.querySelector('.copy-lan').onclick = async () => { try { await navigator.clipboard.writeText(urls.join(String.fromCharCode(10))); toast('局域网地址已复制'); } catch (_) { toast('复制失败，请手动选择地址'); } };
+}
 function auditReportHtml(content, version) {
   const structure = content.structure || {};
   const findings = content.consistency_findings || [];

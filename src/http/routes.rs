@@ -12,11 +12,13 @@ pub struct AppState {
     pub runner: Runner,
     pub agents: Arc<AgentRuntime>,
     pub csrf_token: Arc<str>,
+    /// 局域网部署模式下对外可访问的地址；本机模式为空。
+    pub lan_urls: Vec<String>,
 }
 
-pub fn app(repo: Repository, secrets: SecretStore, workflow: Workflow, runner: Runner, agents: Arc<AgentRuntime>, root: PathBuf) -> Router {
+pub fn app(repo: Repository, secrets: SecretStore, workflow: Workflow, runner: Runner, agents: Arc<AgentRuntime>, root: PathBuf, lan_urls: Vec<String>) -> Router {
     let csrf_token:Arc<str>=crate::domain::id().into();
-    let state=AppState { repo,secrets,workflow,runner,agents,csrf_token };
+    let state=AppState { repo,secrets,workflow,runner,agents,csrf_token,lan_urls };
     Router::new()
         .route("/",get(index))
         .route("/api/bootstrap",get(bootstrap))
@@ -64,7 +66,7 @@ fn role_settings(state: &AppState) -> Result<Value> {
 }
 
 async fn bootstrap(State(state): State<AppState>) -> Result<Json<Value>> {
-    Ok(Json(json!({"csrf_token":state.csrf_token.as_ref(),"projects":state.repo.list_projects()?,"roles":role_settings(&state)?,"search_configured":state.secrets.configured("WEB_SEARCH_API_KEY")})))
+    Ok(Json(json!({"csrf_token":state.csrf_token.as_ref(),"projects":state.repo.list_projects()?,"roles":role_settings(&state)?,"search_configured":state.secrets.configured("WEB_SEARCH_API_KEY"),"lan_urls":state.lan_urls})))
 }
 
 async fn project(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<BTreeMap<String,usize>>) -> Result<Json<Value>> {
