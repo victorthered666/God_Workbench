@@ -4,7 +4,8 @@ CREATE TABLE IF NOT EXISTS projects (
     audience TEXT NOT NULL DEFAULT '', status TEXT NOT NULL,
     revision INTEGER NOT NULL DEFAULT 1, review_round INTEGER NOT NULL DEFAULT 0,
     artifacts TEXT NOT NULL DEFAULT '{}', error TEXT,
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    parent_id TEXT            -- 拆分产生的子文档项目指向父项目；顶层项目为 NULL
 );
 CREATE TABLE IF NOT EXISTS versions (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, stage TEXT NOT NULL,

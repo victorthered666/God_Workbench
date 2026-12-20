@@ -439,11 +439,21 @@ owner 归属标准：正文措辞/数值/引用/表格类矛盾归 writer（可�
 
     /// 三轮上限后的「明确继续」：用户每次点击授权且仅授权一轮追加修订。
     /// 删除项目：数据库全部记录、按项目散键（会话/全自动开关）与整个工作目录。
-    /// 运行中的项目不可删；工作目录必须位于输出根下、是其直接子目录且以项目 id 前 8 位结尾，
+    /// 父项目会级联删除其全部子文档项目；运行中的项目（含子项目）不可删；
+    /// 工作目录必须位于输出根下、是其直接子目录且以项目 id 前 8 位结尾，
     /// 任何形态异常都拒绝删除以保护数据。
-    pub fn delete_project(&self, project_id: &str) -> Result<()> {
+    pub fn delete_project(&self, project_id: &str) -> Result<usize> {
+        let ids=self.repo.descendant_ids(project_id)?;
+        for id in &ids {
+            let project=self.repo.require(id)?;
+            if project.running() { return Err(AppError::Workflow(format!("「{}」任务运行中，请先等待完成或取消后再删除",project.name))); }
+        }
+        for id in &ids { self.delete_one(id)?; }
+        Ok(ids.len())
+    }
+
+    fn delete_one(&self, project_id: &str) -> Result<()> {
         let project=self.repo.require(project_id)?;
-        if project.running() { return Err(AppError::Workflow("任务运行中，请先等待完成或取消后再删除".into())); }
         let output=self.config.output_dir.canonicalize().unwrap_or_else(|_|self.config.output_dir.clone());
         let suffix=format!("-{}",project.id.get(..8).unwrap_or(""));
         let removal:Option<Result<Option<std::path::PathBuf>>>=project.artifacts.get("working_dir").and_then(Value::as_str).map(|root|{
@@ -492,6 +502,8 @@ owner 归属标准：正文措辞/数值/引用/表格类矛盾归 writer（可�
             };
             created.push(self.create(&data)?);
         }
+        // 子文档项目挂到父项目下：首页不单独展示，随父项目统一管理。
+        for child in &created { self.repo.set_parent(&child.id,Some(&project.id))?; }
         let mut artifacts=project.artifacts.clone();
         artifacts["split_executed"]=json!(created.iter().map(|p|json!({"id":p.id,"name":p.name})).collect::<Vec<_>>());
         self.repo.update(project_id,None,Some(artifacts),None,None,None)?;

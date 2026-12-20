@@ -32,14 +32,15 @@
     </section>
   </main>
   <main id="workspace" class="workspace" hidden>
-    <div class="project-head"><button id="back-home" class="back">← 项目</button><div><h1 id="project-title"></h1><p id="project-meta"></p></div><div class="project-head-actions"><button class="secondary" id="autorun-toggle">全自动：关</button><button class="secondary" id="revise-project">修改文档</button><button class="primary" id="export-project" disabled>导出交付包</button><button class="danger" id="delete-project">删除项目</button></div></div>
+    <div class="project-head"><button id="back-home" class="back">← 项目</button><div><h1 id="project-title"></h1><p id="project-meta"></p><button id="parent-chip" class="back" hidden>‹ 返回父项目</button></div><div class="project-head-actions"><button class="secondary" id="autorun-toggle">全自动：关</button><button class="secondary" id="revise-project">修改文档</button><button class="primary" id="export-project" disabled>导出交付包</button><button class="danger" id="delete-project">删除项目</button></div></div>
     <div id="status-banner" class="status-banner"></div>
     <div class="workspace-grid">
       <aside class="stage-panel"><p class="eyebrow">WORKFLOW</p><ol id="stage-list"></ol><div class="agent-card"><span id="active-agent-icon">策</span><pre id="agent-animation" hidden></pre><div><small>当前负责角色</small><strong id="active-agent"></strong></div></div></aside>
       <section class="content-panel">
-        <div class="tabs"><button class="active" data-tab="deliverable">阶段产物</button><button data-tab="document">文档预览</button><button data-tab="assets">素材与来源 <span id="asset-count"></span></button><button data-tab="history">版本与日志</button></div>
+        <div class="tabs"><button class="active" data-tab="deliverable">阶段产物</button><button data-tab="children" id="tab-children-btn" hidden>子文档</button><button data-tab="document">文档预览</button><button data-tab="assets">素材与来源 <span id="asset-count"></span></button><button data-tab="history">版本与日志</button></div>
         <div id="tab-deliverable" class="tab-content"></div>
         <div id="tab-document" class="tab-content" hidden><div class="document-toolbar"><span>图文预览</span><button class="secondary small" id="edit-document">编辑 Markdown</button></div><article id="document-preview" class="document"></article><textarea id="document-editor" class="document-editor" hidden></textarea></div>
+        <div id="tab-children" class="tab-content" hidden><div id="children-list"></div></div>
         <div id="tab-assets" class="tab-content" hidden><div id="assets-list"></div><h3>检索证据</h3><div id="evidence-list"></div></div>
         <div id="tab-history" class="tab-content" hidden><h3>阶段版本</h3><div id="versions-list"></div><h3>执行日志</h3><div id="event-list" class="event-list"></div></div>
       </section>

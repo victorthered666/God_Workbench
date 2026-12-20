@@ -150,16 +150,32 @@ async fn split_project_creates_sub_projects() {
     assert!(created.len()>=2);
     for project in &created {
         assert!(project.name.contains("拆分测试"),"子项目名继承父名：{}",project.name);
-        assert!(project.name.contains("拆分测试"),"子项目名继承父名：{}",project.name);
         assert!(project.purpose.contains("【"),"目的含本卷章节清单");
         assert!(project.purpose.contains("要求："),"目的携带框架要求条目");
     }
     let parent=repo.require(&id).unwrap();
     assert_eq!(parent.artifacts["split_executed"].as_array().unwrap().len(),created.len());
-    assert!(repo.events(&id).unwrap().iter().any(|e|e["message"].as_str().map(|m|m.contains("子文档项目")).unwrap_or(false)));
-    // 知悉接口落标记
-    workflow.acknowledge_split(&id).unwrap();
-    assert_eq!(repo.require(&id).unwrap().artifacts["split_acknowledged"],json!(true));
+    // 子文档项目挂在父项目下（parent_id），children 查询可见
+    for child in &created {
+        let stored=repo.require(&child.id).unwrap();
+        assert_eq!(stored.parent_id.as_deref(),Some(id.as_str()),"子文档必须挂到父项目下");
+    }
+    let children=repo.children(&id).unwrap();
+    assert_eq!(children.len(),created.len());
+    assert!(children.iter().all(|c|c["name"].as_str().unwrap().contains("拆分测试")));
+    // 级联删除父项目：子文档一并消失（含工作目录）
+    let child_dirs:Vec<std::path::PathBuf>=created.iter().map(|c|repo.require(&c.id).unwrap().working_dir().unwrap()).collect();
+    let deleted=workflow.delete_project(&id).unwrap();
+    assert!(deleted>=1+created.len(),"删除数量含全部子文档：{deleted}");
+    assert!(repo.get(&id).unwrap().is_none());
+    for (child,dir) in created.iter().zip(child_dirs.iter()) {
+        assert!(repo.get(&child.id).unwrap().is_none(),"子文档 {} 已级联删除",child.name);
+        assert!(!dir.is_dir(),"子文档工作目录已删除");
+    }
+    // 知悉接口落标记（换一个项目验证：父项目已删，直接在另一个小项目上验证）
+    let id2=setup(&repo,&workflow).await;
+    workflow.acknowledge_split(&id2).unwrap();
+    assert_eq!(repo.require(&id2).unwrap().artifacts["split_acknowledged"],json!(true));
 }
 
 /// 有模型 module 标注时按内容模块聚类：总纲聚成总文档、模块各成分文档、

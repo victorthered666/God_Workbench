@@ -118,7 +118,7 @@ async fn set_deployment(State(state): State<AppState>, headers: axum::http::Head
 
 async fn project(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<BTreeMap<String,usize>>) -> Result<Json<Value>> {
     let project=state.repo.require(&id)?;
-    Ok(Json(json!({"project":project,"autorun":state.repo.setting(&format!("autorun:{id}"),serde_json::json!(false))?,"events":state.repo.events(&id)?,"versions":state.repo.versions(&id,query.get("version_limit").copied().unwrap_or(50).clamp(1,100),query.get("version_offset").copied().unwrap_or(0))?,"evidence":state.repo.evidence_list(&id,query.get("evidence_limit").copied().unwrap_or(100).clamp(1,200))?,"assets":state.repo.assets(&id)?})))
+    Ok(Json(json!({"project":project,"autorun":state.repo.setting(&format!("autorun:{id}"),serde_json::json!(false))?,"events":state.repo.events(&id)?,"versions":state.repo.versions(&id,query.get("version_limit").copied().unwrap_or(50).clamp(1,100),query.get("version_offset").copied().unwrap_or(0))?,"evidence":state.repo.evidence_list(&id,query.get("evidence_limit").copied().unwrap_or(100).clamp(1,200))?,"assets":state.repo.assets(&id)?,"children":state.repo.children(&id)?})))
 }
 
 async fn create(State(state): State<AppState>, Json(request): Json<ProjectCreate>) -> Result<(StatusCode,Json<Value>)> {
@@ -143,9 +143,10 @@ async fn feedback(State(state): State<AppState>, Path((id,stage)): Path<(String,
 }
 
 /// 删除项目（带严格前端确认；后端拒绝运行中的项目并校验工作目录位置）。
+/// 父项目删除会级联删除全部子文档项目，返回实际删除数量。
 async fn delete_project(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>> {
-    state.workflow.delete_project(&id)?;
-    Ok(Json(json!({"status":"deleted","id":id})))
+    let deleted=state.workflow.delete_project(&id)?;
+    Ok(Json(json!({"status":"deleted","id":id,"deleted_count":deleted})))
 }
 
 async fn approve(State(state): State<AppState>, Path((id,stage)): Path<(String,String)>) -> Result<Json<Value>> {

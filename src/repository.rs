@@ -17,6 +17,9 @@ impl Repository {
         let connection = Connection::open(path)?;
         connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
         connection.execute_batch(SCHEMA)?;
+        // 旧库平滑升级：projects 补 parent_id 列（子文档项目层级），已有数据不受影响。
+        let has_parent: bool=connection.query_row("SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name='parent_id'",[],|row|row.get::<_,i64>(0))? !=0;
+        if !has_parent { connection.execute_batch("ALTER TABLE projects ADD COLUMN parent_id TEXT;")?; }
         let repo = Self { connection: Arc::new(Mutex::new(connection)) };
         repo.recover_interrupted()?;
         Ok(repo)
@@ -30,18 +33,52 @@ impl Repository {
             platform: row.get(4)?, audience: row.get(5)?, status: row.get(6)?,
             revision: row.get(7)?, review_round: row.get(8)?, artifacts: serde_json::from_str(&row.get::<_, String>(9)?).unwrap_or_else(|_| json!({})),
             error: row.get(10)?, created_at: row.get(11)?, updated_at: row.get(12)?,
+            parent_id: row.get(13).ok().flatten(),
         })
     }
 
     pub fn create_project(&self, data: &ProjectCreate) -> Result<Project> {
         let timestamp = now();
-        let project = Project { id: id(), name: data.name.clone(), purpose: data.purpose.clone(), reference_text: data.references.clone(), platform: data.platform.clone(), audience: data.audience.clone(), status: "research_review".into(), revision: 1, review_round: 0, artifacts: json!({}), error: None, created_at: timestamp.clone(), updated_at: timestamp };
-        self.connection.lock().execute("INSERT INTO projects VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,NULL,?11,?12)", params![project.id, project.name, project.purpose, project.reference_text, project.platform, project.audience, project.status, project.revision, project.review_round, "{}", project.created_at, project.updated_at])?;
+        let project = Project { id: id(), name: data.name.clone(), purpose: data.purpose.clone(), reference_text: data.references.clone(), platform: data.platform.clone(), audience: data.audience.clone(), status: "research_review".into(), revision: 1, review_round: 0, artifacts: json!({}), error: None, created_at: timestamp.clone(), updated_at: timestamp, parent_id: None };
+        self.connection.lock().execute(
+            "INSERT INTO projects (id,name,purpose,reference_text,platform,audience,status,revision,review_round,artifacts,error,created_at,updated_at,parent_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,NULL,?11,?12,NULL)",
+            params![project.id, project.name, project.purpose, project.reference_text, project.platform, project.audience, project.status, project.revision, project.review_round, "{}", project.created_at, project.updated_at])?;
         Ok(project)
     }
 
     pub fn get(&self, project_id: &str) -> Result<Option<Project>> {
-        let result = self.connection.lock().query_row("SELECT id,name,purpose,reference_text,platform,audience,status,revision,review_round,artifacts,error,created_at,updated_at FROM projects WHERE id=?1", [project_id], Self::map_project).optional()?;
+        let result = self.connection.lock().query_row("SELECT id,name,purpose,reference_text,platform,audience,status,revision,review_round,artifacts,error,created_at,updated_at,parent_id FROM projects WHERE id=?1", [project_id], Self::map_project).optional()?;
+        Ok(result)
+    }
+
+    /// 挂到父项目下（拆分产生的子文档项目）。
+    pub fn set_parent(&self, project_id: &str, parent_id: Option<&str>) -> Result<()> {
+        self.connection.lock().execute("UPDATE projects SET parent_id=?2, updated_at=?3 WHERE id=?1", params![project_id, parent_id, now()])?;
+        Ok(())
+    }
+
+    /// 父项目的直接子文档项目摘要（含状态供前端展示进度）。
+    pub fn children(&self, parent_id: &str) -> Result<Vec<Value>> {
+        let db=self.connection.lock();
+        let mut statement=db.prepare("SELECT id,name,status,created_at FROM projects WHERE parent_id=?1 ORDER BY created_at ASC")?;
+        let mut rows=statement.query([parent_id])?;
+        let mut children=vec![];
+        while let Some(row)=rows.next()? {
+            children.push(json!({"id":row.get::<_,String>(0)?,"name":row.get::<_,String>(1)?,"status":row.get::<_,String>(2)?,"created_at":row.get::<_,String>(3)?}));
+        }
+        Ok(children)
+    }
+
+    /// 递归收集项目自身与其全部后代（删除级联用）。
+    pub fn descendant_ids(&self, project_id: &str) -> Result<Vec<String>> {
+        let db=self.connection.lock();
+        let mut statement=db.prepare("SELECT id FROM projects WHERE parent_id=?1")?;
+        let mut rows=statement.query([project_id])?;
+        let mut direct=vec![];
+        while let Some(row)=rows.next()? { direct.push(row.get::<_,String>(0)?); }
+        drop(rows); drop(statement); drop(db);
+        let mut result=vec![project_id.to_string()];
+        for child in direct { result.extend(self.descendant_ids(&child)?); }
         Ok(result)
     }
 
@@ -49,13 +86,13 @@ impl Repository {
 
     pub fn list_projects(&self) -> Result<Vec<Value>> {
         let db = self.connection.lock();
-        let mut statement = db.prepare("SELECT id,name,purpose,reference_text,platform,audience,status,revision,review_round,error,created_at,updated_at FROM projects ORDER BY updated_at DESC LIMIT 200")?;
+        let mut statement = db.prepare("SELECT id,name,purpose,reference_text,platform,audience,status,revision,review_round,error,created_at,updated_at,parent_id FROM projects ORDER BY updated_at DESC LIMIT 200")?;
         let mut rows = statement.query([])?;
         let mut projects = vec![];
         while let Some(row) = rows.next()? {
             let project_id: String = row.get(0)?;
             let review: Option<String> = db.query_row("SELECT content FROM versions WHERE project_id=?1 AND stage='review' ORDER BY created_at DESC LIMIT 1", [&project_id], |row| row.get(0)).optional()?;
-            projects.push(json!({"id":project_id,"name":row.get::<_,String>(1)?,"purpose":row.get::<_,String>(2)?,"reference_text":row.get::<_,String>(3)?,"platform":row.get::<_,String>(4)?,"audience":row.get::<_,String>(5)?,"status":row.get::<_,String>(6)?,"revision":row.get::<_,u32>(7)?,"review_round":row.get::<_,u32>(8)?,"error":row.get::<_,Option<String>>(9)?,"created_at":row.get::<_,String>(10)?,"updated_at":row.get::<_,String>(11)?,"artifacts":{"review":review.map(|text|json!({"content":serde_json::from_str::<Value>(&text).unwrap_or(json!({}))})).unwrap_or(json!({}))}}));
+            projects.push(json!({"id":project_id,"name":row.get::<_,String>(1)?,"purpose":row.get::<_,String>(2)?,"reference_text":row.get::<_,String>(3)?,"platform":row.get::<_,String>(4)?,"audience":row.get::<_,String>(5)?,"status":row.get::<_,String>(6)?,"revision":row.get::<_,u32>(7)?,"review_round":row.get::<_,u32>(8)?,"error":row.get::<_,Option<String>>(9)?,"created_at":row.get::<_,String>(10)?,"updated_at":row.get::<_,String>(11)?,"parent_id":row.get::<_,Option<String>>(12)?,"artifacts":{"review":review.map(|text|json!({"content":serde_json::from_str::<Value>(&text).unwrap_or(json!({}))})).unwrap_or(json!({}))}}));
         }
         Ok(projects)
     }

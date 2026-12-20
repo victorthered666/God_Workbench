@@ -56,9 +56,13 @@ function updateRunElapsed() {
   el.textContent = `已运行 ${h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`}`;
 }
 function renderProjects() {
-  $('#project-count').textContent = `${state.projects.length} 个项目`;
+  const childrenCount = {};
+  state.projects.forEach((p) => { if (p.parent_id) childrenCount[p.parent_id] = (childrenCount[p.parent_id] || 0) + 1; });
+  const topLevel = state.projects.filter((p) => !p.parent_id);
+  $('#project-count').textContent = `${topLevel.length} 个项目`;
   if (!state.projects.length) return;
-  $('#projects').innerHTML = state.projects.map((p) => `<button class="project-card" data-project="${p.id}">${statusBadge(p.status, p.artifacts.review?.content?.summary?.includes('本地模拟审核'))}<h3>${esc(p.name)}</h3><p>${esc(p.purpose)}</p><footer><span>参考：${esc(p.reference_text.slice(0, 30))}</span><span>第 ${p.revision} 版 →</span></footer></button>`).join('');
+  if (!topLevel.length) return;
+  $('#projects').innerHTML = topLevel.map((p) => `<button class="project-card" data-project="${p.id}">${statusBadge(p.status, p.artifacts.review?.content?.summary?.includes('本地模拟审核'))}${childrenCount[p.id] ? `<span class="badge">子文档 ×${childrenCount[p.id]}</span>` : ''}<h3>${esc(p.name)}</h3><p>${esc(p.purpose)}</p><footer><span>参考：${esc(p.reference_text.slice(0, 30))}</span><span>第 ${p.revision} 版 →</span></footer></button>`).join('');
   document.querySelectorAll('[data-project]').forEach((el) => el.addEventListener('click', () => loadProject(el.dataset.project)));
 }
 function newProject() {
@@ -116,6 +120,13 @@ function renderWorkspace() {
   $('#revise-project').style.display = p.artifacts.project_type === 'document_review' ? 'none' : ''; $('#asset-count').textContent = `(${state.detail.assets.length})`;
   renderArtifact(); renderAssets(); renderHistory();
   if (!state.editing) loadPreview();
+
+  // 子文档项目：拆分产生的分文档挂在本项目下，独立走流水线但随父项目管理。
+  const children = state.detail?.children || [];
+  $('#tab-children-btn').hidden = !children.length;
+  renderChildren(children);
+  const parentChip = $('#parent-chip');
+  if (parentChip) parentChip.hidden = !p.parent_id;
 }
 function recoverStage() { const p = state.project; if (p.artifacts.project_type === 'document_review') return p.status === 'audit_done' ? null : 'audit'; if (p.status === 'needs_human') return 'revise'; if (p.artifacts.review && p.artifacts.review.content && p.artifacts.review.content.approved === false) return 'revise'; if (!p.artifacts.research) return 'research'; if (p.artifacts.research && !p.artifacts.research.approved) return null; if (!p.artifacts.framework) return 'framework'; if (!p.artifacts.framework.approved) return null; if (!p.artifacts.document) return 'document'; if (!p.artifacts.interaction) return 'interaction'; if (!p.artifacts.resources) return 'resources'; return 'review'; }
 const manualStageLabels = { audit: '结构审核', research: '调研分析', framework: '文档框架', document: '文档撰写', interaction: '交互补全', resources: '资源拆解', review: '架构审核', revise: '按审核意见修订复审' };
@@ -287,10 +298,18 @@ function exportModal() {
   $('#generate-export').onclick = async () => { const button = $('#generate-export'); button.disabled = true; button.textContent = '正在生成 DOCX 与归档…'; try { const data = await api(`/api/projects/${state.project.id}/export`); $('#download-links').innerHTML = `<p class="modal-intro">已保存至：${esc(data.directory)}</p><div class="form-actions"><a class="secondary" href="/api/projects/${state.project.id}/download/markdown">Markdown</a><a class="secondary" href="/api/projects/${state.project.id}/download/html">HTML</a><a class="secondary" href="/api/projects/${state.project.id}/download/docx">DOCX</a><a class="primary" href="/api/projects/${state.project.id}/download/zip">完整资料 ZIP</a></div>`; button.hidden = true; } catch (error) { toast(error.message); button.disabled = false; button.textContent = '生成并整理交付包'; } };
 }
 $('#lan-toggle').onclick = lanToggleModal;
+$('#parent-chip').onclick = () => { if (state.project?.parent_id) loadProject(state.project.parent_id); };
 $('#new-project').onclick = newProject; $('#audit-project').onclick = auditProjectModal; $('.brand').onclick = (e) => { e.preventDefault(); showHome(); }; $('#back-home').onclick = showHome; $('#open-settings').onclick = () => settingsModal(); $('#revise-project').onclick = revisionModal; $('#export-project').onclick = exportModal; $('#delete-project').onclick = deleteProjectModal;
+function renderChildren(children) {
+  const box = $('#children-list'); if (!box) return;
+  box.innerHTML = children.length ? `<p class="modal-intro">本项目拆分出的子文档（总文档-分文档结构）。每个子文档独立走五角色流水线；删除本项目会一并删除全部子文档。</p><div class="projects">${children.map((c) => `<button class="project-card" data-child="${esc(c.id)}">${statusBadge(c.status)}<h3>${esc(c.name)}</h3><footer><span>点击进入子文档</span><span>${esc(statusText[c.status] || c.status)} →</span></footer></button>`).join('')}</div>` : '<p class="modal-intro">暂无子文档。框架确认阶段的拆分评估建议拆分并执行后，分文档会出现在这里。</p>';
+  document.querySelectorAll('[data-child]').forEach((el) => el.addEventListener('click', () => loadProject(el.dataset.child)));
+}
 function deleteProjectModal() {
   const p = state.project; if (!p) return;
-  openModal(`<h2 id="modal-title">删除项目</h2><div class="notice" style="border-left-color:#BF593B"><b>此操作不可恢复。</b>将永久删除：项目全部数据库记录（正文与所有版本、审核历史、检索证据、已下载素材、事件与运行日志）以及整个工作目录（正文导出、HTML/DOCX、图片与图示）。</div><p class="modal-intro">这是强度最高的确认操作：请输入项目名称 <b style="color:#A34430">${esc(p.name)}</b> 以启用删除按钮。</p><div class="field"><span>项目名称</span><input id="delete-confirm-input" class="confirm-input" autocomplete="off" spellcheck="false"></div><div class="form-actions"><button class="secondary" data-close>取消</button><button class="danger" id="delete-confirm-btn" disabled>永久删除</button></div>`);
+  const childCount = (state.detail?.children || []).length;
+  const cascade = childCount ? `<br><b style="color:#A34430">并将级联删除 ${childCount} 个子文档项目</b>（含其全部正文、版本与工作目录）。` : '';
+  openModal(`<h2 id="modal-title">删除项目</h2><div class="notice" style="border-left-color:#BF593B"><b>此操作不可恢复。</b>将永久删除：项目全部数据库记录（正文与所有版本、审核历史、检索证据、已下载素材、事件与运行日志）以及整个工作目录（正文导出、HTML/DOCX、图片与图示）。${cascade}</div><p class="modal-intro">这是强度最高的确认操作：请输入项目名称 <b style="color:#A34430">${esc(p.name)}</b> 以启用删除按钮。</p><div class="field"><span>项目名称</span><input id="delete-confirm-input" class="confirm-input" autocomplete="off" spellcheck="false"></div><div class="form-actions"><button class="secondary" data-close>取消</button><button class="danger" id="delete-confirm-btn" disabled>永久删除</button></div>`);
   const input = $('#delete-confirm-input'); const button = $('#delete-confirm-btn');
   input.focus();
   input.oninput = () => { button.disabled = input.value !== p.name; };

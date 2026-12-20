@@ -69,6 +69,9 @@ pub struct Project {
     pub error: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// 拆分产生的子文档项目指向父项目；顶层项目为 None。
+    #[serde(default)]
+    pub parent_id: Option<String>,
 }
 
 impl Project {
